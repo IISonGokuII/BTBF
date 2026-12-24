@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="colorPrimary">#E50914</color>
-    <color name="colorPrimaryDark">#B20710</color>
-    <color name="colorAccent">#E50914</color>
-    <color name="black">#FF000000</color>
-    <color name="white">#FFFFFFFF</color>
+    <color name="accent">#E50914</color>
+    <color name="background">#121216</color>
+    <color name="surface">#24242B</color>
+    <color name="bar">#F01A1A20</color>
+    <color name="text">#FFFFFF</color>
+    <color name="text_dim">#B8B8C2</color>
 </resources>

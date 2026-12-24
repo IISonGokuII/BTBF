@@ -1,1511 +1,479 @@
 package com.btbf.app
 
-import android.Manifest
-import android.app.DownloadManager
-import android.content.Context
-import android.content.SharedPreferences
 import android.content.pm.PackageManager
-import android.graphics.Bitmap
-import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.Environment
-import android.view.GestureDetector
+import android.os.Handler
+import android.os.Looper
+import android.text.InputType
 import android.view.KeyEvent
-import android.view.MotionEvent
 import android.view.View
+import android.view.ViewGroup
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.WindowManager
-import android.webkit.JavascriptInterface
-import android.webkit.WebChromeClient
-import android.webkit.WebResourceRequest
-import android.webkit.WebSettings
+import android.view.inputmethod.EditorInfo
+import android.webkit.CookieManager
+import android.webkit.WebStorage
 import android.webkit.WebView
-import android.webkit.WebViewClient
+import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.Toast
+import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
-import androidx.core.app.ActivityCompat
-import androidx.core.content.ContextCompat
-import androidx.core.content.getSystemService
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
-import androidx.lifecycle.lifecycleScope
-import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.core.view.isVisible
+import androidx.recyclerview.widget.GridLayoutManager
 import com.btbf.app.databinding.ActivityMainBinding
-import com.btbf.app.databinding.DialogFavoritesBinding
-import kotlinx.coroutines.launch
 
-class MainActivity : AppCompatActivity() {
+/**
+ * Drei Zustände: Startbildschirm, Seite mit Zeiger, Seite mit offener Leiste.
+ *
+ * Alle Tasten laufen über [dispatchKeyEvent], also bevor der WebView sie sieht.
+ * In onKeyDown kämen nur die Tasten an, die der WebView nicht selbst verbraucht.
+ */
+class MainActivity : AppCompatActivity(), Browser.Events {
 
-    private lateinit var binding: ActivityMainBinding
-    private lateinit var webView: WebView
-    private var customView: View? = null
-    private var customViewCallback: (() -> Unit)? = null
-    private var isFullScreen = false
+    private lateinit var ui: ActivityMainBinding
+    private lateinit var store: Store
+    private lateinit var browser: Browser
+    private lateinit var favorites: FavoritesAdapter
 
-    private val websiteUrl = "https://de.borntobefuck.com/"
-
-    private val storagePermissionCode = 100
-
-    // Favoriten Manager
-    private lateinit var favoritesManager: FavoritesManager
-
-    // Gesture Detector für Swipe-Steuerung
-    private lateinit var gestureDetector: GestureDetector
-    private var lastYPosition = 0f
-
-    // Maus-Modus Zustand
-    private var isMouseModeActive = false
-    private var cursorX = 0f
-    private var cursorY = 0f
-    private val cursorStep = 20f
-
-    // Bottom-Bar Zustand
-    private var isBottomBarVisible = false
-
-    // Scroll-Position Speicher (URL -> ScrollY), max 50 Einträge
-    private val scrollPositionMap = object : LinkedHashMap<String, Int>(50, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?) = size > 50
+    private val handler = Handler(Looper.getMainLooper())
+    private var fullscreenView: View? = null
+    private var okDown = false
+    private var backDown = false
+    private val okLongPress = Runnable {
+        okDown = false
+        openContextMenu()
     }
 
-    // Kachelgröße (Prozent: 0=Standard/aus, 20-100 = Spaltenbreite)
-    private var tileScalePercent = 0
+    /** Nur für Handys und Tablets. Manche TV-Geräte melden fälschlich einen Touchscreen. */
+    private val needsTouchMenu by lazy {
+        packageManager.hasSystemFeature(PackageManager.FEATURE_TOUCHSCREEN) &&
+            !packageManager.hasSystemFeature(PackageManager.FEATURE_LEANBACK) &&
+            !packageManager.hasSystemFeature("amazon.hardware.fire_tv")
+    }
 
-    // Einstellungen
-    private lateinit var prefs: SharedPreferences
+    private val onHome get() = ui.home.isVisible
+    private val barOpen get() = ui.bar.isVisible
 
-    // Erlaubte Domains - nur diese Seiten werden im Verlauf behalten
-    private val allowedDomains = listOf(
-        "borntobefuck.com",
-        "borntobefucked.com",
-        "btbf.com"
-    )
-
-    // Navigations-Verlauf (nur echte Seiten, keine Redirects)
-    private val pageHistory = mutableListOf<String>()
-    private var isNavigatingBack = false
+    // ---------------------------------------------------------------- Aufbau
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-
-        // Statusbar für immersive Erfahrung ausblenden
-        window.setFlags(
-            WindowManager.LayoutParams.FLAG_FULLSCREEN,
-            WindowManager.LayoutParams.FLAG_FULLSCREEN
-        )
-
-        binding = ActivityMainBinding.inflate(layoutInflater)
-        setContentView(binding.root)
-        
-        // Einstellungen laden
-        prefs = getSharedPreferences("btbf_settings", Context.MODE_PRIVATE)
-        tileScalePercent = prefs.getInt("tile_scale", 0)
-
-        // Favoriten Manager initialisieren
-        favoritesManager = FavoritesManager(this)
-
-        // Gesture Detector initialisieren
-        gestureDetector = GestureDetector(this, GestureListener())
-
-        setupWebView()
-        setupCursorView()
-        setupButtons()
-        setupWebViewContextMenu()
-
-        // Berechtigungen anfordern
-        requestPermissions()
-    }
-    
-    private fun requestPermissions() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.READ_MEDIA_VIDEO
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(
-                        Manifest.permission.READ_MEDIA_VIDEO,
-                        Manifest.permission.READ_MEDIA_AUDIO
-                    ),
-                    storagePermissionCode
-                )
-            }
-        } else {
-            if (ContextCompat.checkSelfPermission(
-                    this,
-                    Manifest.permission.WRITE_EXTERNAL_STORAGE
-                ) != PackageManager.PERMISSION_GRANTED
-            ) {
-                ActivityCompat.requestPermissions(
-                    this,
-                    arrayOf(
-                        Manifest.permission.WRITE_EXTERNAL_STORAGE,
-                        Manifest.permission.READ_EXTERNAL_STORAGE
-                    ),
-                    storagePermissionCode
-                )
-            }
+        ui = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(ui.root)
+        WindowCompat.getInsetsController(window, ui.root).apply {
+            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            hide(WindowInsetsCompat.Type.systemBars())
         }
+
+        store = Store(this)
+        createBrowser()
+
+        ui.cursor.motion.speedFactor = SPEEDS[store.cursorSpeed]
+        ui.cursor.onEdgeScroll = { dx, dy ->
+            PointerInput.scroll(pageTarget(), ui.cursor.motion.x, ui.cursor.motion.y, dx, dy)
+        }
+
+        favorites = FavoritesAdapter(onOpen = { open(it.url) }, onLongPress = ::askRemoveFavorite)
+        val columns = (resources.configuration.screenWidthDp / 240).coerceIn(1, 4)
+        ui.homeFavorites.layoutManager = GridLayoutManager(this, columns)
+        ui.homeFavorites.adapter = favorites
+        ui.homeAddress.setOnClickListener { askAddress() }
+
+        setupBar()
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() = goBack()
+        })
+
+        showHome()
+        store.startPage?.let(::open)
     }
 
-    private fun setupWebView() {
-        webView = binding.webView
-
-        // WebView Einstellungen - Optimiert für beste Erfahrung
-        webView.settings.apply {
-            javaScriptEnabled = true
-            domStorageEnabled = true
-            allowFileAccess = true
-            allowContentAccess = true
-            mediaPlaybackRequiresUserGesture = false
-            loadWithOverviewMode = true
-            useWideViewPort = true
-            setSupportZoom(true)
-            builtInZoomControls = true
-            displayZoomControls = false
-            cacheMode = WebSettings.LOAD_DEFAULT
-            mixedContentMode = WebSettings.MIXED_CONTENT_ALWAYS_ALLOW
-            databaseEnabled = true
-            // Wichtig für bessere Navigation
-            layoutAlgorithm = WebSettings.LayoutAlgorithm.NORMAL
-        }
-
-        // WebViewClient für Seiten-Navigation
-        webView.webViewClient = object : WebViewClient() {
-            override fun shouldOverrideUrlLoading(
-                view: WebView,
-                request: WebResourceRequest
-            ): Boolean {
-                val url = request.url.toString()
-                val host = request.url.host ?: ""
-
-                // Fremde Domains blockieren (Redirects, Tracker, Werbung)
-                val isSiteDomain = allowedDomains.any { host.contains(it, ignoreCase = true) }
-                if (!isSiteDomain && host.isNotEmpty()) {
-                    // Externe URL blockieren - nicht im WebView öffnen
-                    return true
-                }
-
-                return false
-            }
-
-            override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
-                super.onPageStarted(view, url, favicon)
-                binding.progressBar.visibility = View.VISIBLE
-            }
-
-            override fun onPageFinished(view: WebView?, url: String?) {
-                super.onPageFinished(view, url)
-                binding.progressBar.visibility = View.GONE
-
-                // Echte Seiten-URL zum eigenen Verlauf hinzufügen
-                url?.let {
-                    if (!isNavigatingBack) {
-                        val host = Uri.parse(it).host ?: ""
-                        if (allowedDomains.any { d -> host.contains(d, ignoreCase = true) }) {
-                            if (pageHistory.isEmpty() || pageHistory.last() != it) {
-                                pageHistory.add(it)
-                            }
-                        }
-                    }
-                    isNavigatingBack = false
-                }
-
-                // Verbesserter AdBlocker + Komfort-Features
-                injectComfortScripts()
-
-                // Kachelgröße anwenden
-                applyTileScale()
-
-                // Scroll-Position wiederherstellen wenn vorhanden
-                url?.let { restoreScrollPosition(it) }
-            }
-        }
-        
-        // WebChromeClient für Video-Player und JavaScript Alerts
-        webView.webChromeClient = object : WebChromeClient() {
-            override fun onShowCustomView(
-                view: View,
-                callback: android.webkit.WebChromeClient.CustomViewCallback
-            ) {
-                customView = view
-                customViewCallback = { callback.onCustomViewHidden() }
-                isFullScreen = true
-
-                // System UI ausblenden für Fullscreen
-                hideSystemUI()
-
-                // Custom View zum Container hinzufügen
-                binding.fullscreenContainer.apply {
-                    visibility = View.VISIBLE
-                    addView(view)
-                }
-
-                // WebView ausblenden
-                binding.webViewContainer.visibility = View.GONE
-                binding.buttonContainer.visibility = View.GONE
-            }
-
-            override fun onHideCustomView() {
-                customView?.let {
-                    binding.fullscreenContainer.removeView(it)
-                    customView = null
-                }
-                customViewCallback?.invoke()
-                customViewCallback = null
-                isFullScreen = false
-
-                // System UI wieder anzeigen
-                showSystemUI()
-
-                binding.fullscreenContainer.visibility = View.GONE
-                binding.webViewContainer.visibility = View.VISIBLE
-                // Bottom-Bar nur wieder zeigen wenn sie vorher sichtbar war
-                if (isBottomBarVisible) {
-                    binding.buttonContainer.visibility = View.VISIBLE
-                }
-            }
-            
-            override fun onProgressChanged(view: WebView?, newProgress: Int) {
-                binding.progressBar.progress = newProgress
-                if (newProgress == 100) {
-                    binding.progressBar.visibility = View.GONE
-                } else {
-                    binding.progressBar.visibility = View.VISIBLE
-                }
-            }
-        }
-        
-        // Download Listener für Videos
-        webView.setDownloadListener { url, userAgent, contentDisposition, mimetype, contentLength ->
-            downloadVideo(url, contentDisposition, mimetype)
-        }
-        
-        // JavaScript Interface für Download-Funktion
-        webView.addJavascriptInterface(WebAppInterface(this), "AndroidInterface")
-        
-        // Website laden
-        webView.loadUrl(websiteUrl)
-    }
-    
-    private fun injectComfortScripts() {
-        // Umfassender AdBlocker + Komfort-Verbesserungen
-        val comfortScript = """
-            (function() {
-                console.log('BTBF Comfort Mode aktiv');
-                
-                // === WERBEBLOCKER ===
-                const adSelectors = [
-                    // Allgemeine Werbung
-                    'iframe[src*="ad"]',
-                    'iframe[src*="ads"]',
-                    'iframe[src*="banner"]',
-                    'div[class*="ad-"]',
-                    'div[class*="ad_"]',
-                    'div[id*="ad-"]',
-                    'div[id*="ad_"]',
-                    '.advertisement',
-                    '.advertisement-wrapper',
-                    '.ads',
-                    '.ads-wrapper',
-                    '#ads',
-                    '#ads-wrapper',
-                    '[class*="sponsor"]',
-                    '[id*="sponsor"]',
-                    // Popups und Overlays
-                    '.popup',
-                    '.modal-ad',
-                    '.ad-overlay',
-                    // Video Ads
-                    'div[class*="video-ad"]',
-                    'div[id*="video-ad"]',
-                    '.pre-roll-ad',
-                    '.mid-roll-ad'
-                ];
-                
-                adSelectors.forEach(selector => {
-                    try {
-                        document.querySelectorAll(selector).forEach(el => {
-                            el.style.display = 'none';
-                            el.style.visibility = 'hidden';
-                            el.remove();
-                        });
-                    } catch(e) {}
-                });
-                
-                // Popups blockieren
-                window.open = function() { return null; };
-                
-                // === KOMFORT-FUNKTIONEN ===
-                
-                // Auto-Vollbild für Videos verbessern
-                document.querySelectorAll('video').forEach(video => {
-                    video.setAttribute('playsinline', '');
-                    video.setAttribute('webkit-playsinline', '');
-                    
-                    // Video-Controls immer sichtbar bei Berührung
-                    video.addEventListener('click', function() {
-                        if (video.paused) {
-                            video.play();
-                        } else {
-                            video.pause();
-                        }
-                    });
-                });
-                
-                // Touch-Optimierung für bessere Bedienung
-                const style = document.createElement('style');
-                style.textContent = `
-                    /* Größere Touch-Ziele für bessere Bedienung */
-                    a, button, input, select {
-                        min-height: 44px;
-                        min-width: 44px;
-                    }
-                    
-                    /* Smooth Scrolling */
-                    html {
-                        scroll-behavior: smooth;
-                    }
-                    
-                    /* Bessere Lesbarkeit */
-                    body {
-                        -webkit-text-size-adjust: 100%;
-                    }
-                    
-                    /* Verstecke störende Elemente */
-                    .cookie-banner,
-                    .cookie-consent,
-                    .newsletter-popup {
-                        display: none !important;
-                    }
-                `;
-                document.head.appendChild(style);
-                
-                console.log('Comfort Mode: Alle Optimierungen aktiv');
-            })();
-        """.trimIndent()
-
-        webView.evaluateJavascript(comfortScript, null)
-    }
-    
-    private fun setupButtons() {
-        // Home Button
-        binding.btnHome.setOnClickListener {
-            hideBottomBar()
-            webView.loadUrl(websiteUrl)
-        }
-
-        // Refresh Button
-        binding.btnRefresh.setOnClickListener {
-            webView.reload()
-        }
-
-        // Download Button
-        binding.btnDownload.setOnClickListener {
-            getCurrentVideoUrl { videoUrl ->
-                if (videoUrl != null) {
-                    downloadVideo(videoUrl, null, "video/mp4")
-                    Toast.makeText(this, "Download gestartet", Toast.LENGTH_SHORT).show()
-                } else {
-                    Toast.makeText(this, "Kein Video gefunden", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        // Fullscreen Toggle
-        binding.btnFullscreen.setOnClickListener {
-            toggleFullscreen()
-        }
-
-        // Back Button
-        binding.btnBack.setOnClickListener {
-            hideBottomBar()
-            navigateBack()
-        }
-        
-        // Favorites Button
-        binding.btnFavorites.setOnClickListener {
-            showFavoritesDialog()
-        }
-
-        // Settings Button
-        binding.btnSettings.setOnClickListener {
-            showSettingsMenu()
-        }
-
-        // Search Button
-        binding.btnSearch.setOnClickListener {
-            showSearchDialog()
-        }
-
-        // === KATEGORIE SCHNELLZUGRIFF ===
-        
-        // Home Kategorie
-        binding.btnCatHome.setOnClickListener {
-            webView.loadUrl(websiteUrl)
-            hideCategoryBar()
-        }
-        
-        // Neueste Videos
-        binding.btnCatNew.setOnClickListener {
-            webView.loadUrl("${websiteUrl}new")
-            hideCategoryBar()
-        }
-        
-        // Top bewertete Videos
-        binding.btnCatTop.setOnClickListener {
-            webView.loadUrl("${websiteUrl}top")
-            hideCategoryBar()
-        }
-        
-        // Zufälliges Video
-        binding.btnCatRandom.setOnClickListener {
-            webView.loadUrl("${websiteUrl}random")
-            hideCategoryBar()
-        }
-
-        // Suche in Kategorien-Leiste
-        binding.btnCatSearch.setOnClickListener {
-            hideCategoryBar()
-            showSearchDialog()
-        }
-
-        // Kategorien-Leiste nach 3 Sekunden ausblenden
-        binding.categoryScroll.postDelayed({
-            hideCategoryBar()
-        }, 3000)
-    }
-    
-    private fun toggleBottomBar() {
-        if (isBottomBarVisible) hideBottomBar() else showBottomBar()
+    private fun createBrowser() {
+        browser = Browser(this, store, this)
+        ui.pageContainer.addView(browser.view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
     }
 
-    private fun showBottomBar() {
-        isBottomBarVisible = true
-        binding.buttonContainer.visibility = View.VISIBLE
-        binding.buttonContainer.translationY = binding.buttonContainer.height.toFloat()
-        binding.buttonContainer.animate().translationY(0f).setDuration(200).start()
-        binding.btnHome.requestFocus()
-    }
-
-    private fun hideBottomBar() {
-        if (!isBottomBarVisible) return
-        isBottomBarVisible = false
-        binding.buttonContainer.animate()
-            .translationY(binding.buttonContainer.height.toFloat())
-            .setDuration(200)
-            .withEndAction { binding.buttonContainer.visibility = View.GONE }
-            .start()
-        webView.requestFocus()
-    }
-
-    private fun hideCategoryBar() {
-        binding.categoryScroll.animate()
-            .translationY(-binding.categoryScroll.height.toFloat())
-            .setDuration(300)
-            .withEndAction {
-                binding.categoryScroll.visibility = View.GONE
-            }
-            .start()
-    }
-    
-    private fun showCategoryBar() {
-        binding.categoryScroll.visibility = View.VISIBLE
-        binding.categoryScroll.animate()
-            .translationY(0f)
-            .setDuration(300)
-            .start()
-    }
-    
-    private fun getCurrentVideoUrl(callback: (String?) -> Unit) {
-        webView.evaluateJavascript("""
-            (function() {
-                const videos = document.querySelectorAll('video');
-                if (videos.length > 0) {
-                    return videos[0].currentSrc || videos[0].src;
-                }
-                const sources = document.querySelectorAll('source[src*="video"]');
-                if (sources.length > 0) {
-                    return sources[0].src;
-                }
-                return null;
-            })();
-        """.trimIndent()) { result ->
-            callback(result?.replace("\"", "")?.takeIf { it != "null" })
+    private fun setupBar() {
+        fun action(view: View, keepOpen: Boolean = false, run: () -> Unit) = view.setOnClickListener {
+            if (!keepOpen) hideBar()
+            run()
         }
-    }
-    
-    private fun downloadVideo(
-        url: String,
-        contentDisposition: String?,
-        mimetype: String?
-    ) {
-        try {
-            val fileName = "BTBF_Video_${System.currentTimeMillis()}.mp4"
-            
-            val request = DownloadManager.Request(Uri.parse(url))
-                .setTitle("BTBF Video Download")
-                .setDescription("Lade Video herunter...")
-                .setNotificationVisibility(
-                    DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED
-                )
-                .setAllowedOverMetered(true)
-                .setAllowedOverRoaming(true)
-                .setMimeType(mimetype ?: "video/mp4")
-                .setDestinationInExternalPublicDir(
-                    Environment.DIRECTORY_DOWNLOADS,
-                    fileName
-                )
-            
-            val downloadManager = getSystemService<DownloadManager>()
-            downloadManager?.enqueue(request)
-            
-            Toast.makeText(
-                this,
-                "Download gestartet: $fileName",
-                Toast.LENGTH_LONG
-            ).show()
-            
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                "Download fehlgeschlagen: ${e.message}",
-                Toast.LENGTH_LONG
-            ).show()
-        }
-    }
-    
-    private fun toggleFullscreen() {
-        if (isFullScreen) {
-            webView.evaluateJavascript("document.exitFullscreen();", null)
-        } else {
-            webView.evaluateJavascript(
-                "document.documentElement.requestFullscreen();",
-                null
-            )
-        }
-    }
-    
-    private fun hideSystemUI() {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.hide(WindowInsetsCompat.Type.systemBars())
-        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        action(ui.barHome) { showHome() }
+        action(ui.barBack) { if (browser.view.canGoBack()) browser.view.goBack() else showHome() }
+        action(ui.barForward) { browser.view.goForward() }
+        action(ui.barReload) { browser.view.reload() }
+        action(ui.barAddress) { askAddress() }
+        action(ui.barFavorite) { toggleFavorite() }
+        action(ui.barSmaller, keepOpen = true) { setZoom(Zoom.smaller(store.zoom)) }
+        action(ui.barLarger, keepOpen = true) { setZoom(Zoom.larger(store.zoom)) }
+        action(ui.barSettings) { openSettings() }
+        ui.touchMenu.setOnClickListener { toggleBar() }
     }
 
-    private fun showSystemUI() {
-        val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.show(WindowInsetsCompat.Type.systemBars())
+    override fun onResume() {
+        super.onResume()
+        if (!onHome) browser.view.onResume()
     }
 
-    // =================================================================
-    // FERNBEDIENUNG KEY-HANDLING
-    // =================================================================
-    //
-    // Tasten-Belegung:
-    //   MENU / Hamburger (3 Streifen):  Bottom-Bar ein/ausblenden
-    //   INFO (normale FB):              Bottom-Bar ein/ausblenden
-    //   D-Pad:                          Navigation / Maus bewegen
-    //   Center/Enter kurz:              Klick (Maus oder fokussiertes Element)
-    //   Center/Enter lang:              Kontextmenü
-    //   BACK:                           Schließt Bar > Maus aus > Zurück
-    //   Play/Pause:                     Video play/pause
-    //   M:                              Maus-Modus toggle
-    //
-    // Bottom-Bar: Wenn sichtbar, D-Pad navigiert innerhalb der Buttons.
-    // Maus-Modus: D-Pad bewegt den Cursor, Center klickt.
-    // Normal:     D-Pad scrollt / navigiert Elemente.
-    // =================================================================
-
-    private fun isBarButtonFocused(): Boolean {
-        val focused = currentFocus ?: return false
-        return focused == binding.btnHome || focused == binding.btnBack ||
-               focused == binding.btnRefresh || focused == binding.btnSearch ||
-               focused == binding.btnDownload || focused == binding.btnFullscreen ||
-               focused == binding.btnFavorites || focused == binding.btnSettings
-    }
-
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        when (keyCode) {
-            // ---- MENU / INFO -> Bottom-Bar toggle ----
-            KeyEvent.KEYCODE_MENU,
-            KeyEvent.KEYCODE_INFO -> {
-                toggleBottomBar()
-                return true
-            }
-
-            // ---- D-PAD ----
-            KeyEvent.KEYCODE_DPAD_UP -> {
-                if (isMouseModeActive) { moveMouseCursor(0, -cursorStep.toInt()); return true }
-                if (isBarButtonFocused()) { hideBottomBar(); return true }
-                scrollWebView("up", 300)
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_DOWN -> {
-                if (isMouseModeActive) { moveMouseCursor(0, cursorStep.toInt()); return true }
-                if (isBarButtonFocused()) return super.onKeyDown(keyCode, event)
-                scrollWebView("down", 300)
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_LEFT -> {
-                if (isMouseModeActive) { moveMouseCursor(-cursorStep.toInt(), 0); return true }
-                if (isBarButtonFocused()) return super.onKeyDown(keyCode, event)
-                scrollWebView("left", 200)
-                return true
-            }
-            KeyEvent.KEYCODE_DPAD_RIGHT -> {
-                if (isMouseModeActive) { moveMouseCursor(cursorStep.toInt(), 0); return true }
-                if (isBarButtonFocused()) return super.onKeyDown(keyCode, event)
-                scrollWebView("right", 200)
-                return true
-            }
-
-            // ---- CENTER / ENTER ----
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER -> {
-                if (isBarButtonFocused()) return super.onKeyDown(keyCode, event)
-                // Long-Press tracken fuer Kontextmenue
-                if (event?.repeatCount == 0) event.startTracking()
-                if (event != null && event.repeatCount == 0) {
-                    // Kurzer Klick wird in onKeyUp verarbeitet
-                }
-                return true
-            }
-
-            // ---- BACK ----
-            KeyEvent.KEYCODE_BACK -> {
-                if (isBottomBarVisible) { hideBottomBar(); return true }
-                if (isMouseModeActive) { toggleMouseMode(); return true }
-                if (isFullScreen) {
-                    webView.evaluateJavascript("document.exitFullscreen();", null)
-                    return true
-                }
-                if (navigateBack()) return true
-            }
-
-            // ---- MEDIA ----
-            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> {
-                webView.evaluateJavascript(
-                    "document.querySelector('video')?.paused ? document.querySelector('video')?.play() : document.querySelector('video')?.pause()",
-                    null
-                )
-                return true
-            }
-
-            // ---- Tastatur-Shortcuts ----
-            KeyEvent.KEYCODE_M -> { toggleMouseMode(); return true }
-            KeyEvent.KEYCODE_S -> { scrollWebView("down", 500); return true }
-            KeyEvent.KEYCODE_W -> { scrollWebView("up", 500); return true }
-        }
-        return super.onKeyDown(keyCode, event)
-    }
-
-    private var centerLongPressed = false
-
-    override fun onKeyUp(keyCode: Int, event: KeyEvent?): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER -> {
-                if (centerLongPressed) {
-                    centerLongPressed = false
-                    return true
-                }
-                // Kurzer Druck = Klick
-                if (isMouseModeActive) {
-                    clickAtMouseCursor()
-                } else {
-                    clickFocusedElement()
-                }
-                return true
-            }
-        }
-        return super.onKeyUp(keyCode, event)
-    }
-
-    override fun onKeyLongPress(keyCode: Int, event: KeyEvent?): Boolean {
-        when (keyCode) {
-            KeyEvent.KEYCODE_DPAD_CENTER,
-            KeyEvent.KEYCODE_ENTER -> {
-                // Langer Druck = Kontextmenü
-                centerLongPressed = true
-                if (isMouseModeActive) {
-                    showMouseCursorContextMenu()
-                } else {
-                    showVideoContextMenu(webView.url)
-                }
-                return true
-            }
-        }
-        return super.onKeyLongPress(keyCode, event)
-    }
-
-    override fun onBackPressed() {
-        if (isMouseModeActive) {
-            toggleMouseMode()
-            return
-        }
-        if (isFullScreen) {
-            webView.evaluateJavascript("document.exitFullscreen();", null)
-            return
-        }
-        if (!navigateBack()) {
-            super.onBackPressed()
-        }
+    override fun onPause() {
+        browser.view.onPause()
+        CookieManager.getInstance().flush()
+        super.onPause()
     }
 
     override fun onDestroy() {
+        handler.removeCallbacksAndMessages(null)
+        ui.pageContainer.removeAllViews()
+        browser.view.destroy()
         super.onDestroy()
-        if (customView != null) {
-            customViewCallback?.invoke()
-            customView = null
-            customViewCallback = null
-        }
-        webView.destroy()
     }
-    
-    // JavaScript Interface für Website-Kommunikation
-    inner class WebAppInterface(private val context: Context) {
-        @JavascriptInterface
-        fun downloadVideo(url: String) {
-            lifecycleScope.launch {
-                downloadVideo(url, null, "video/mp4")
-            }
-        }
 
-        @JavascriptInterface
-        fun showToast(message: String) {
-            lifecycleScope.launch {
-                Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
-            }
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        // Öffnet sich ein Dialog, bekommt dieser das Loslassen der Taste, nicht wir.
+        if (!hasFocus) {
+            ui.cursor.stop()
+            cancelOk()
         }
     }
-    
-    // === KONTEXTMENÜ (LONG-PRESS) ===
 
-    private fun setupWebViewContextMenu() {
-        webView.setOnLongClickListener {
-            val hitResult = webView.hitTestResult
-            val url = hitResult.extra
+    // ---------------------------------------------------------------- Fernbedienung
 
-            when (hitResult.type) {
-                WebView.HitTestResult.SRC_ANCHOR_TYPE,
-                WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE,
-                WebView.HitTestResult.IMAGE_TYPE -> {
-                    showVideoContextMenu(url)
-                    true
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // Bildschirmtastatur: gehört dem Textfeld.
+        if (event.flags and KeyEvent.FLAG_SOFT_KEYBOARD != 0) return super.dispatchKeyEvent(event)
+
+        val pressed = event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0
+        when (event.keyCode) {
+            KeyEvent.KEYCODE_MENU, KeyEvent.KEYCODE_INFO -> {
+                if (pressed) if (onHome) openSettings() else toggleBar()
+                return true
+            }
+            KeyEvent.KEYCODE_BACK -> {
+                if (pressed) backDown = true
+                if (event.action == KeyEvent.ACTION_UP && backDown) {
+                    backDown = false
+                    if (!event.isCanceled) onBackPressedDispatcher.onBackPressed()
                 }
-                else -> {
-                    // Prüfe ob ein Video-Link unter dem Cursor ist
-                    if (isMouseModeActive) {
-                        showMouseCursorContextMenu()
-                        true
-                    } else {
-                        false
-                    }
-                }
+                return true
             }
-        }
-    }
-
-    private fun showVideoContextMenu(url: String?) {
-        val items = mutableListOf<String>()
-        val actions = mutableListOf<() -> Unit>()
-
-        // Play/Öffnen
-        items.add("Abspielen")
-        actions.add {
-            if (url != null) {
-                webView.loadUrl(url)
-            }
-        }
-
-        // In neuem Kontext öffnen
-        if (url != null) {
-            items.add("Link öffnen")
-            actions.add { webView.loadUrl(url) }
-        }
-
-        // Zu Favoriten
-        items.add("Zu Favoriten hinzufügen")
-        actions.add { addCurrentVideoToFavorites() }
-
-        // Download
-        items.add("Video herunterladen")
-        actions.add {
-            getCurrentVideoUrl { videoUrl ->
-                if (videoUrl != null) {
-                    downloadVideo(videoUrl, null, "video/mp4")
-                } else if (url != null) {
-                    downloadVideo(url, null, "video/mp4")
-                } else {
-                    Toast.makeText(this, "Kein Video gefunden", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-
-        AlertDialog.Builder(this)
-            .setTitle("Video")
-            .setItems(items.toTypedArray()) { _, which ->
-                actions[which]()
-            }
-            .setNegativeButton("Abbrechen", null)
-            .show()
-    }
-
-    private fun showMouseCursorContextMenu() {
-        val scale = webView.scale
-        val cssX = (cursorX / scale).toInt()
-        val cssY = (cursorY / scale).toInt()
-        webView.evaluateJavascript("""
-            (function() {
-                var el = document.elementFromPoint($cssX, $cssY);
-                if (el) {
-                    var link = el.closest('a');
-                    if (link) return link.href;
-                }
-                return null;
-            })();
-        """.trimIndent()) { result ->
-            val linkUrl = result?.replace("\"", "")?.takeIf { it != "null" }
-            showVideoContextMenu(linkUrl)
-        }
-    }
-
-    // === GESTURE STEUERUNG ===
-    
-    inner class GestureListener : GestureDetector.SimpleOnGestureListener() {
-        private val SWIPE_THRESHOLD = 100
-        private val SWIPE_VELOCITY_THRESHOLD = 100
-        
-        override fun onDown(e: MotionEvent): Boolean {
-            lastYPosition = e.y
-            return true
-        }
-        
-        override fun onFling(
-            e1: MotionEvent?,
-            e2: MotionEvent,
-            velocityX: Float,
-            velocityY: Float
-        ): Boolean {
-            if (e1 == null) return false
-            
-            val diffY = e2.y - e1.y
-            val diffYAbs = Math.abs(diffY)
-            val velocityYAbs = Math.abs(velocityY)
-            
-            // Swipe nach unten - Kategorien-Leiste anzeigen
-            if (diffY > 0 && diffYAbs > SWIPE_THRESHOLD && velocityYAbs > SWIPE_VELOCITY_THRESHOLD) {
-                if (binding.categoryScroll.visibility == View.GONE && !isFullScreen) {
-                    showCategoryBar()
-                    return true
-                }
-            }
-            
-            // Swipe nach oben - Kategorien-Leiste ausblenden
-            if (diffY < 0 && diffYAbs > SWIPE_THRESHOLD && velocityYAbs > SWIPE_VELOCITY_THRESHOLD) {
-                if (binding.categoryScroll.visibility == View.VISIBLE) {
-                    hideCategoryBar()
-                    return true
-                }
-            }
-            
-            return false
-        }
-        
-        override fun onSingleTapUp(e: MotionEvent): Boolean {
-            // Bottom-Bar bleibt immer sichtbar (außer im Fullscreen)
-            return super.onSingleTapUp(e)
-        }
-    }
-    
-    override fun onTouchEvent(event: MotionEvent): Boolean {
-        gestureDetector.onTouchEvent(event)
-        return super.onTouchEvent(event)
-    }
-    
-    // ==================== FAVORITEN FUNKTIONEN ====================
-    
-    /**
-     * Favoriten-Dialog anzeigen
-     */
-    private fun showFavoritesDialog() {
-        val dialogBinding = DialogFavoritesBinding.inflate(layoutInflater)
-        val dialog = AlertDialog.Builder(this)
-            .setView(dialogBinding.root)
-            .setCancelable(true)
-            .create()
-        
-        // Close Button
-        dialogBinding.btnCloseFavorites.setOnClickListener {
-            dialog.dismiss()
-        }
-        
-        // Tab Switcher
-        dialogBinding.favoritesTabLayout.addOnTabSelectedListener(
-            object : com.google.android.material.tabs.TabLayout.OnTabSelectedListener {
-                override fun onTabSelected(tab: com.google.android.material.tabs.TabLayout.Tab?) {
-                    when (tab?.position) {
-                        0 -> {
-                            dialogBinding.videosTabContent.visibility = View.VISIBLE
-                            dialogBinding.actorsTabContent.visibility = View.GONE
-                            loadFavoriteVideos(dialogBinding.recyclerFavoriteVideos, dialogBinding.emptyVideosState, dialog)
-                        }
-                        1 -> {
-                            dialogBinding.videosTabContent.visibility = View.GONE
-                            dialogBinding.actorsTabContent.visibility = View.VISIBLE
-                            loadFavoriteActors(dialogBinding.recyclerFavoriteActors, dialogBinding.emptyActorsState, dialog)
-                        }
-                    }
-                }
-                override fun onTabUnselected(tab: com.google.android.material.tabs.TabLayout.Tab?) {}
-                override fun onTabReselected(tab: com.google.android.material.tabs.TabLayout.Tab?) {}
-            }
-        )
-        
-        // Export Button
-        dialogBinding.btnExportFavorites.setOnClickListener {
-            exportFavorites()
-            Toast.makeText(this, "Favoriten exportiert", Toast.LENGTH_SHORT).show()
-        }
-        
-        // Clear All Button
-        dialogBinding.btnClearFavorites.setOnClickListener {
-            AlertDialog.Builder(this)
-                .setTitle("Alle Favoriten löschen?")
-                .setMessage("Möchtest du wirklich alle Favoriten löschen?")
-                .setPositiveButton("Löschen") { _, _ ->
-                    favoritesManager.clearAllFavorites()
-                    Toast.makeText(this, "Alle Favoriten gelöscht", Toast.LENGTH_SHORT).show()
-                    dialog.dismiss()
-                }
-                .setNegativeButton("Abbrechen", null)
-                .show()
-        }
-        
-        // Ersten Tab laden
-        dialogBinding.videosTabContent.visibility = View.VISIBLE
-        dialogBinding.actorsTabContent.visibility = View.GONE
-        loadFavoriteVideos(dialogBinding.recyclerFavoriteVideos, dialogBinding.emptyVideosState, dialog)
-
-        dialog.show()
-    }
-    
-    /**
-     * Favoriten-Videos laden
-     */
-    private fun loadFavoriteVideos(
-        recyclerView: androidx.recyclerview.widget.RecyclerView,
-        emptyView: View,
-        dialog: AlertDialog
-    ) {
-        val videos = favoritesManager.getFavoriteVideos()
-
-        if (videos.isEmpty()) {
-            recyclerView.visibility = View.GONE
-            emptyView.visibility = View.VISIBLE
-        } else {
-            recyclerView.visibility = View.VISIBLE
-            emptyView.visibility = View.GONE
-
-            if (recyclerView.layoutManager == null) {
-                recyclerView.layoutManager = LinearLayoutManager(this)
-            }
-
-            val adapter = recyclerView.adapter as? FavoriteVideoAdapter
-            if (adapter != null) {
-                adapter.updateVideos(videos)
-            } else {
-                recyclerView.adapter = FavoriteVideoAdapter(
-                    videos,
-                    onPlay = { video ->
-                        val url = video.id
-                        if (url.startsWith("http")) {
-                            dialog.dismiss()
-                            webView.loadUrl(url)
-                        }
-                    },
-                    onRemove = { video ->
-                        favoritesManager.removeFavoriteVideo(video.id)
-                        loadFavoriteVideos(recyclerView, emptyView, dialog)
-                    }
-                )
-            }
-        }
-    }
-
-    private fun loadFavoriteActors(
-        recyclerView: androidx.recyclerview.widget.RecyclerView,
-        emptyView: View,
-        dialog: AlertDialog
-    ) {
-        val actors = favoritesManager.getFavoriteActors()
-
-        if (actors.isEmpty()) {
-            recyclerView.visibility = View.GONE
-            emptyView.visibility = View.VISIBLE
-        } else {
-            recyclerView.visibility = View.VISIBLE
-            emptyView.visibility = View.GONE
-
-            if (recyclerView.layoutManager == null) {
-                recyclerView.layoutManager = LinearLayoutManager(this)
-            }
-
-            val adapter = recyclerView.adapter as? FavoriteActorAdapter
-            if (adapter != null) {
-                adapter.updateActors(actors)
-            } else {
-                recyclerView.adapter = FavoriteActorAdapter(
-                    actors,
-                    onClick = { actor ->
-                        dialog.dismiss()
-                    },
-                    onRemove = { actor ->
-                        favoritesManager.removeFavoriteActor(actor.id)
-                        loadFavoriteActors(recyclerView, emptyView, dialog)
-                    }
-                )
-            }
-        }
-    }
-    
-    /**
-     * Favoriten exportieren (JSON)
-     */
-    private fun exportFavorites() {
-        val videos = favoritesManager.getFavoriteVideos()
-        val actors = favoritesManager.getFavoriteActors()
-        
-        val json = StringBuilder().apply {
-            appendLine("{")
-            appendLine("  \"videos\": [")
-            videos.forEachIndexed { index, video ->
-                appendLine("    {\"id\": \"${video.id}\", \"title\": \"${video.title}\"}${if (index < videos.lastIndex) "," else ""}")
-            }
-            appendLine("  ],")
-            appendLine("  \"actors\": [")
-            actors.forEachIndexed { index, actor ->
-                appendLine("    {\"id\": \"${actor.id}\", \"name\": \"${actor.name}\"}${if (index < actors.lastIndex) "," else ""}")
-            }
-            appendLine("  ]")
-            appendLine("}")
-        }.toString()
-        
-        // In Clipboard kopieren
-        val clipboard = getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-        val clip = android.content.ClipData.newPlainText("BTBF Favorites", json)
-        clipboard.setPrimaryClip(clip)
-    }
-    
-    /**
-     * Aktuelles Video zu Favoriten hinzufügen
-     */
-    fun addCurrentVideoToFavorites() {
-        webView.evaluateJavascript("""
-            (function() {
-                const title = document.querySelector('h1')?.textContent || document.title;
-                const thumbnail = document.querySelector('video')?.poster ||
-                                document.querySelector('meta[property="og:image"]')?.content || '';
-                return JSON.stringify({title: title, thumbnail: thumbnail});
-            })();
-        """.trimIndent()) { result ->
-            if (result != null && result != "null") {
-                try {
-                    val cleaned = result.trim().let {
-                        if (it.startsWith("\"") && it.endsWith("\""))
-                            it.substring(1, it.length - 1).replace("\\\"", "\"").replace("\\\\", "\\")
-                        else it
-                    }
-                    val json = org.json.JSONObject(cleaned)
-                    val title = json.optString("title", "Unbekanntes Video")
-                    val thumbnail = json.optString("thumbnail", "")
-                    val videoUrl = webView.url ?: return@evaluateJavascript
-
-                    favoritesManager.addFavoriteVideo(videoUrl, title, thumbnail)
-                    Toast.makeText(this, "Zu Favoriten hinzugefuegt", Toast.LENGTH_SHORT).show()
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Fehler: ${e.message}", Toast.LENGTH_SHORT).show()
-                }
-            }
-        }
-    }
-    
-    /**
-     * Prüfen ob aktuelles Video Favorit ist
-     */
-    fun isCurrentVideoFavorite(): Boolean {
-        val videoId = webView.url ?: return false
-        return favoritesManager.isVideoFavorite(videoId)
-    }
-    
-    /**
-     * Video aus Favoriten entfernen
-     */
-    fun removeCurrentVideoFromFavorites() {
-        val videoId = webView.url ?: return
-        favoritesManager.removeFavoriteVideo(videoId)
-        Toast.makeText(this, "Aus Favoriten entfernt", Toast.LENGTH_SHORT).show()
-    }
-    
-    // ==================== NATIVER MAUS-CURSOR (Android View Overlay) ====================
-
-    private fun setupCursorView() {
-        binding.cursorView.background = ContextCompat.getDrawable(this, R.drawable.cursor_circle)
-        binding.cursorView.visibility = View.GONE
-    }
-
-    private fun toggleMouseMode() {
-        isMouseModeActive = !isMouseModeActive
-        if (isMouseModeActive) {
-            // Cursor in Mitte des WebViews starten
-            cursorX = binding.webViewContainer.width / 2f
-            cursorY = binding.webViewContainer.height / 2f
-            updateCursorViewPosition()
-            binding.cursorView.visibility = View.VISIBLE
-            Toast.makeText(this, "Maus-Modus AN - D-Pad bewegt Cursor", Toast.LENGTH_SHORT).show()
-        } else {
-            binding.cursorView.visibility = View.GONE
-            Toast.makeText(this, "Maus-Modus AUS", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun updateCursorViewPosition() {
-        val w = binding.cursorView.width.toFloat().takeIf { it > 0 } ?: (40 * resources.displayMetrics.density)
-        binding.cursorView.x = cursorX - w / 2f
-        binding.cursorView.y = cursorY - w / 2f
-    }
-
-    private fun moveMouseCursor(dx: Int, dy: Int) {
-        val maxX = binding.webViewContainer.width.toFloat()
-        val maxY = binding.webViewContainer.height.toFloat()
-
-        cursorX = (cursorX + dx).coerceIn(0f, maxX)
-        cursorY = (cursorY + dy).coerceIn(0f, maxY)
-        updateCursorViewPosition()
-
-        // Am Rand scrollen
-        val scrollMargin = 50f
-        if (cursorY < scrollMargin && dy < 0) scrollWebView("up", 100)
-        if (cursorY > maxY - scrollMargin && dy > 0) scrollWebView("down", 100)
-        if (cursorX < scrollMargin && dx < 0) scrollWebView("left", 100)
-        if (cursorX > maxX - scrollMargin && dx > 0) scrollWebView("right", 100)
-    }
-
-    private fun clickAtMouseCursor() {
-        // Android-Pixel in CSS-Pixel umrechnen (WebView scale beachten)
-        val scale = webView.scale
-        val cssX = (cursorX / scale).toInt()
-        val cssY = (cursorY / scale).toInt()
-
-        webView.evaluateJavascript("""
-            (function() {
-                var el = document.elementFromPoint($cssX, $cssY);
-                if (el) {
-                    var clickable = el.closest('a, button, [onclick], [role="button"], input, select, [tabindex]');
-                    if (clickable) clickable.click();
-                    else el.click();
-                }
-            })();
-        """.trimIndent(), null)
-    }
-
-    // ==================== SMART BACK NAVIGATION ====================
-
-    /**
-     * Navigiert zurück zur vorherigen echten Seite.
-     * Benutzt eigenen Verlauf um Redirect-Schleifen zu umgehen.
-     * @return true wenn Navigation stattfand
-     */
-    private fun navigateBack(): Boolean {
-        saveScrollPosition()
-
-        // Eigenen Verlauf nutzen wenn vorhanden
-        if (pageHistory.size >= 2) {
-            // Aktuelle Seite entfernen
-            pageHistory.removeLastOrNull()
-            // Vorherige Seite laden
-            val previousUrl = pageHistory.lastOrNull()
-            if (previousUrl != null) {
-                isNavigatingBack = true
-                webView.loadUrl(previousUrl)
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY, KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                if (pressed && !onHome) browser.togglePlayback()
                 return true
             }
         }
 
-        // Fallback: WebView-eigenen Verlauf nutzen
-        if (webView.canGoBack()) {
-            isNavigatingBack = true
-            // Mehrere Schritte zurück springen um Redirects zu überspringen
-            val backList = webView.copyBackForwardList()
-            val currentIndex = backList.currentIndex
-            for (i in currentIndex - 1 downTo 0) {
-                val item = backList.getItemAtIndex(i)
-                val url = item.url
-                val host = Uri.parse(url).host ?: ""
-                if (allowedDomains.any { host.contains(it, ignoreCase = true) }) {
-                    webView.goBackOrForward(i - currentIndex)
-                    return true
-                }
+        // Startbildschirm und Leiste nutzen die normale Fokus-Steuerung von Android.
+        if (onHome) return super.dispatchKeyEvent(event)
+        if (barOpen) {
+            if (event.keyCode == KeyEvent.KEYCODE_DPAD_UP) {
+                if (pressed) hideBar()
+                return true
             }
-            // Kein erlaubter Eintrag gefunden, einfach zurück
-            webView.goBack()
-            return true
+            return super.dispatchKeyEvent(event)
         }
 
-        return false
-    }
-
-    // ==================== SCROLL-POSITION SPEICHER ====================
-
-    private fun saveScrollPosition() {
-        val url = webView.url ?: return
-        webView.evaluateJavascript("window.scrollY") { result ->
-            try {
-                val scrollY = result.trim().replace("\"", "").toIntOrNull() ?: 0
-                if (scrollY > 0) {
-                    scrollPositionMap[url] = scrollY
-                }
-            } catch (_: Exception) {}
+        return when (event.keyCode) {
+            KeyEvent.KEYCODE_DPAD_LEFT -> moveCursor(event, -1, 0)
+            KeyEvent.KEYCODE_DPAD_RIGHT -> moveCursor(event, 1, 0)
+            KeyEvent.KEYCODE_DPAD_UP -> moveCursor(event, 0, -1)
+            KeyEvent.KEYCODE_DPAD_DOWN -> moveCursor(event, 0, 1)
+            KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER, KeyEvent.KEYCODE_NUMPAD_ENTER -> handleOk(event)
+            else -> super.dispatchKeyEvent(event)
         }
     }
 
-    private fun restoreScrollPosition(url: String) {
-        val savedY = scrollPositionMap[url] ?: return
-        // Kurz warten bis Seite gerendert ist
-        webView.postDelayed({
-            webView.evaluateJavascript("window.scrollTo(0, $savedY);", null)
-        }, 300)
-        scrollPositionMap.remove(url)
+    private fun moveCursor(event: KeyEvent, dx: Int, dy: Int): Boolean {
+        when {
+            event.action == KeyEvent.ACTION_UP -> ui.cursor.release(dx, dy)
+            event.repeatCount == 0 -> ui.cursor.press(dx, dy)
+        }
+        return true
     }
 
-    // ==================== KACHELGRÖSSE ====================
-
-    private fun applyTileScale() {
-        val widthPercent = tileScalePercent
-        val script = """
-            (function() {
-                var style = document.getElementById('btbf-tile-scale');
-                if (style) style.remove();
-                if (${widthPercent} === 0) return; // Standard - keine Änderung nötig
-
-                style = document.createElement('style');
-                style.id = 'btbf-tile-scale';
-
-                // Berechne Spaltenanzahl basierend auf Prozent
-                // Kleiner = mehr Spalten, Größer = weniger Spalten
-                var colWidth = ${widthPercent};
-
-                style.textContent = `
-                    /* Video-Kacheln Größe über Breite steuern */
-                    .thumb-list__item,
-                    .video-item,
-                    .thumb-item,
-                    .mozaique .thumb-block,
-                    .mozaique > div,
-                    .videos-list > div,
-                    .thumbs-list > div,
-                    .list-videos .video,
-                    ul.videos li,
-                    .video-list-item,
-                    [class*="video-card"],
-                    [class*="video-item"],
-                    [class*="video_item"] {
-                        width: ${'$'}{colWidth}% !important;
-                        max-width: ${'$'}{colWidth}% !important;
-                        flex-basis: ${'$'}{colWidth}% !important;
-                        box-sizing: border-box !important;
-                    }
-
-                    /* Container auf Flex-Wrap umstellen */
-                    .thumb-list,
-                    .mozaique,
-                    .videos-list,
-                    .thumbs-list,
-                    .list-videos,
-                    ul.videos {
-                        display: flex !important;
-                        flex-wrap: wrap !important;
-                    }
-
-                    /* Bilder und Vorschau an Kachel anpassen */
-                    .thumb-list__item img,
-                    .video-item img,
-                    .thumb-item img,
-                    .mozaique .thumb-block img,
-                    [class*="video-card"] img,
-                    [class*="video-item"] img,
-                    [class*="thumb"] img {
-                        width: 100% !important;
-                        height: auto !important;
-                    }
-                `;
-                document.head.appendChild(style);
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(script, null)
+    private fun handleOk(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
+            okDown = true
+            ui.cursor.show()
+            handler.postDelayed(okLongPress, LONG_PRESS_MS)
+        } else if (event.action == KeyEvent.ACTION_UP && okDown) {
+            cancelOk()
+            PointerInput.click(pageTarget(), ui.cursor.motion.x, ui.cursor.motion.y)
+        }
+        return true
     }
 
-    // ==================== EINSTELLUNGEN MENÜ ====================
+    private fun cancelOk() {
+        okDown = false
+        handler.removeCallbacks(okLongPress)
+    }
 
-    private fun showSettingsMenu() {
-        val items = arrayOf(
-            if (isMouseModeActive) "Maus-Modus AUS" else "Maus-Modus AN",
-            "Kachelgröße ändern",
-            "Suche",
-            "Favoriten",
-            "Verlauf löschen",
-            "Seite neu laden",
-            "Zur Startseite"
-        )
+    private fun goBack() {
+        when {
+            barOpen -> hideBar()
+            fullscreenView != null -> browser.exitFullscreen()
+            onHome -> finish()
+            browser.view.canGoBack() -> browser.view.goBack()
+            else -> showHome()
+        }
+    }
 
+    /** Ansicht, die Klicks bekommt: das Vollbildvideo oder die Seite. */
+    private fun pageTarget(): View = fullscreenView ?: browser.view
+
+    // ---------------------------------------------------------------- Zustände
+
+    private fun showHome() {
+        hideBar()
+        if (fullscreenView != null) browser.exitFullscreen()
+        ui.cursor.hideNow()
+        browser.view.onPause()
+        ui.pageContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        ui.touchMenu.isVisible = false
+        ui.progress.isVisible = false
+        ui.home.isVisible = true
+        refreshFavorites()
+        ui.homeAddress.requestFocus()
+    }
+
+    private fun refreshFavorites() {
+        favorites.items = store.favorites
+        ui.homeEmpty.isVisible = favorites.items.isEmpty()
+        // Eine leere Liste würde sonst unsichtbar den Fokus übernehmen.
+        ui.homeFavorites.isFocusable = favorites.items.isNotEmpty()
+    }
+
+    private fun open(url: String) {
+        browser.view.onResume()
+        browser.load(url)
+        ui.home.isVisible = false
+        ui.touchMenu.isVisible = needsTouchMenu
+        focusPage()
+        ui.cursor.show()
+    }
+
+    private fun focusPage() {
+        ui.pageContainer.descendantFocusability = ViewGroup.FOCUS_AFTER_DESCENDANTS
+        pageTarget().requestFocus()
+    }
+
+    private fun toggleBar() = if (barOpen) hideBar() else showBar()
+
+    private fun showBar() {
+        ui.cursor.hideNow()
+        cancelOk()
+        // Sonst wandert der Fokus am Rand der Leiste in die Seite.
+        ui.pageContainer.descendantFocusability = ViewGroup.FOCUS_BLOCK_DESCENDANTS
+        ui.bar.isVisible = true
+        ui.bar.bringToFront()
+        ui.barHome.requestFocus()
+    }
+
+    private fun hideBar() {
+        if (!barOpen) return
+        ui.bar.isVisible = false
+        focusPage()
+        ui.cursor.show()
+    }
+
+    // ---------------------------------------------------------------- Aktionen und Dialoge
+
+    private fun setZoom(percent: Int) {
+        store.zoom = percent
+        browser.applyZoom()
+        toast(getString(R.string.msg_zoom, percent))
+    }
+
+    private fun toggleFavorite() {
+        val url = browser.url ?: return
+        if (store.isFavorite(url)) {
+            store.removeFavorite(url)
+            toast(getString(R.string.msg_removed))
+        } else {
+            saveFavorite(Favorite(url, browser.title))
+        }
+    }
+
+    private fun saveFavorite(favorite: Favorite) {
+        store.addFavorite(favorite)
+        toast(getString(R.string.msg_saved))
+    }
+
+    private fun askRemoveFavorite(favorite: Favorite) {
         AlertDialog.Builder(this)
-            .setTitle("Einstellungen")
-            .setItems(items) { _, which ->
-                when (which) {
-                    0 -> toggleMouseMode()
-                    1 -> showTileSizeDialog()
-                    2 -> showSearchDialog()
-                    3 -> showFavoritesDialog()
-                    4 -> clearHistory()
-                    5 -> webView.reload()
-                    6 -> webView.loadUrl(websiteUrl)
-                }
+            .setTitle(favorite.title)
+            .setPositiveButton(R.string.remove) { _, _ ->
+                store.removeFavorite(favorite.url)
+                refreshFavorites()
+                ui.homeAddress.requestFocus()
             }
-            .setNegativeButton("Schließen", null)
+            .setNegativeButton(R.string.cancel, null)
             .show()
     }
 
-    private fun showSearchDialog() {
-        val input = android.widget.EditText(this).apply {
-            hint = "Suchbegriff eingeben..."
-            setPadding(48, 24, 48, 24)
-            setTextColor(android.graphics.Color.WHITE)
-            setHintTextColor(android.graphics.Color.GRAY)
+    private fun askAddress() {
+        val input = EditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
+            imeOptions = EditorInfo.IME_ACTION_GO
+            if (!onHome) setText(browser.url)
+            selectAll()
         }
-
-        AlertDialog.Builder(this)
-            .setTitle("Suche")
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.address_title)
             .setView(input)
-            .setPositiveButton("Suchen") { _, _ ->
-                val query = input.text.toString().trim()
-                if (query.isNotEmpty()) {
-                    val searchUrl = "${websiteUrl}search?q=${Uri.encode(query)}"
-                    webView.loadUrl(searchUrl)
-                }
-            }
-            .setNegativeButton("Abbrechen", null)
-            .show()
-
-        // Tastatur sofort anzeigen
+            .setPositiveButton(R.string.open) { _, _ -> Address.toUrl(input.text.toString())?.let(::open) }
+            .setNegativeButton(R.string.cancel, null)
+            .create()
+        input.setOnEditorActionListener { _, _, _ ->
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick()
+            true
+        }
+        dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE)
+        dialog.show()
         input.requestFocus()
-        input.postDelayed({
-            val imm = getSystemService(Context.INPUT_METHOD_SERVICE) as android.view.inputmethod.InputMethodManager
-            imm.showSoftInput(input, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT)
-        }, 200)
     }
 
-    private fun clearHistory() {
-        AlertDialog.Builder(this)
-            .setTitle("Verlauf löschen")
-            .setMessage("WebView-Verlauf und gespeicherte Daten löschen?")
-            .setPositiveButton("Löschen") { _, _ ->
-                webView.clearHistory()
-                webView.clearCache(true)
-                pageHistory.clear()
-                scrollPositionMap.clear()
-                Toast.makeText(this, "Verlauf gelöscht", Toast.LENGTH_SHORT).show()
+    private fun openContextMenu() {
+        if (fullscreenView != null) return showBar()
+        PointerInput.probe(browser.view, ui.cursor.motion.x, ui.cursor.motion.y) {
+            if (isFinishing || onHome) return@probe
+            val hit = browser.view.hitTestResult
+            if (hit.type != WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE) {
+                showContextMenu(hit.extra.takeIf { hit.type == WebView.HitTestResult.SRC_ANCHOR_TYPE })
+            } else {
+                // Bei verlinkten Bildern enthält extra nur die Bildadresse, der Link kommt hierüber.
+                val message = Handler(Looper.getMainLooper()) { m ->
+                    showContextMenu(m.data.getString("url"))
+                    true
+                }.obtainMessage()
+                browser.view.requestFocusNodeHref(message)
             }
-            .setNegativeButton("Abbrechen", null)
+        }
+    }
+
+    private fun showContextMenu(link: String?) {
+        if (isFinishing) return
+        val items = mutableListOf<Pair<Int, () -> Unit>>()
+        if (link != null && link.startsWith("http")) {
+            items += R.string.ctx_open_link to { open(link) }
+            items += R.string.ctx_save_link to { saveFavorite(Favorite(link, link)) }
+        }
+        browser.url?.let {
+            items += (if (store.isFavorite(it)) R.string.ctx_unsave_page else R.string.ctx_save_page) to ::toggleFavorite
+        }
+        items += R.string.ctx_bar to ::showBar
+        AlertDialog.Builder(this)
+            .setTitle(link ?: getString(R.string.ctx_title))
+            .setItems(items.map { getString(it.first) }.toTypedArray()) { _, i -> items[i].second() }
             .show()
     }
 
-    private fun showTileSizeDialog() {
-        // Voreinstellungen: 20% (5 Spalten), 25% (4), 33% (3), 50% (2), 100% (1)
-        val sizes = arrayOf("Klein (5 pro Reihe)", "Mittel-Klein (4 pro Reihe)", "Mittel (3 pro Reihe)", "Groß (2 pro Reihe)", "Sehr groß (1 pro Reihe)", "Standard (Website-Layout)")
-        val values = intArrayOf(20, 25, 33, 50, 100, 0)
+    private fun openSettings() {
+        fun state(label: Int, on: Boolean) = getString(if (on) R.string.state_on else R.string.state_off, getString(label))
+        val speed = getString(listOf(R.string.speed_slow, R.string.speed_normal, R.string.speed_fast)[store.cursorSpeed])
 
-        // Aktuell ausgewählt finden
-        val currentIndex = when (tileScalePercent) {
-            20 -> 0
-            25 -> 1
-            33 -> 2
-            50 -> 3
-            100 -> 4
-            else -> 5 // Standard
+        val items = mutableListOf<Pair<String, () -> Unit>>()
+        items += state(R.string.set_popups, store.blockPopups) to { store.blockPopups = !store.blockPopups; openSettings() }
+        items += state(R.string.set_ads, store.blockAds) to {
+            store.blockAds = !store.blockAds
+            browser.settingsChanged()
+            openSettings()
         }
+        items += getString(R.string.set_speed, speed) to {
+            store.cursorSpeed = (store.cursorSpeed + 1) % SPEEDS.size
+            ui.cursor.motion.speedFactor = SPEEDS[store.cursorSpeed]
+            openSettings()
+        }
+        val url = browser.url
+        if (!onHome && url != null) items += getString(R.string.set_startpage) to {
+            store.startPage = url
+            toast(getString(R.string.msg_startpage))
+        }
+        if (store.startPage != null) items += getString(R.string.set_startpage_clear) to {
+            store.startPage = null
+            toast(getString(R.string.msg_startpage))
+        }
+        items += getString(R.string.set_clear) to ::askClearData
+        items += getString(R.string.set_help) to ::showHelp
 
         AlertDialog.Builder(this)
-            .setTitle("Kachelgröße")
-            .setSingleChoiceItems(sizes, currentIndex) { dialog, which ->
-                tileScalePercent = values[which]
-                prefs.edit().putInt("tile_scale", tileScalePercent).apply()
-                applyTileScale()
-                Toast.makeText(this, sizes[which], Toast.LENGTH_SHORT).show()
-                dialog.dismiss()
-            }
-            .setNegativeButton("Abbrechen", null)
+            .setTitle(R.string.bar_settings)
+            .setItems(items.map { it.first }.toTypedArray()) { _, i -> items[i].second() }
+            .setNegativeButton(R.string.close, null)
             .show()
     }
 
-    // ==================== NAVIGATION FUNKTIONEN ====================
-
-    private fun scrollWebView(direction: String, amount: Int = 300) {
-        val scrollScript = when (direction) {
-            "up" -> "window.scrollBy(0, -$amount);"
-            "down" -> "window.scrollBy(0, $amount);"
-            "left" -> "window.scrollBy(-$amount, 0);"
-            "right" -> "window.scrollBy($amount, 0);"
-            else -> ""
-        }
-        webView.evaluateJavascript(scrollScript, null)
+    private fun askClearData() {
+        AlertDialog.Builder(this)
+            .setMessage(R.string.clear_question)
+            .setPositiveButton(R.string.delete) { _, _ ->
+                browser.view.clearHistory()
+                browser.view.clearCache(true)
+                CookieManager.getInstance().removeAllCookies(null)
+                WebStorage.getInstance().deleteAllData()
+                toast(getString(R.string.msg_cleared))
+            }
+            .setNegativeButton(R.string.cancel, null)
+            .show()
     }
 
-    private fun navigateToNextElement() {
-        val navigateScript = """
-            (function() {
-                const elements = Array.from(document.querySelectorAll('a, button, [onclick], [role="button"], [tabindex]'));
-                let current = document.activeElement;
-                let index = elements.indexOf(current);
-
-                if (index >= 0 && index < elements.length - 1) {
-                    elements[index + 1].focus();
-                    elements[index + 1].scrollIntoView({behavior: 'smooth', block: 'center'});
-                } else if (elements.length > 0) {
-                    elements[0].focus();
-                    elements[0].scrollIntoView({behavior: 'smooth', block: 'center'});
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(navigateScript, null)
+    private fun showHelp() {
+        AlertDialog.Builder(this)
+            .setTitle(R.string.set_help)
+            .setMessage(R.string.help_text)
+            .setPositiveButton(R.string.close, null)
+            .show()
     }
 
-    private fun navigateToPreviousElement() {
-        val navigateScript = """
-            (function() {
-                const elements = Array.from(document.querySelectorAll('a, button, [onclick], [role="button"], [tabindex]'));
-                let current = document.activeElement;
-                let index = elements.indexOf(current);
+    private var lastToast: Toast? = null
 
-                if (index > 0) {
-                    elements[index - 1].focus();
-                    elements[index - 1].scrollIntoView({behavior: 'smooth', block: 'center'});
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(navigateScript, null)
+    private fun toast(text: String) {
+        lastToast?.cancel()
+        lastToast = Toast.makeText(this, text, Toast.LENGTH_SHORT).also { it.show() }
     }
 
-    private fun clickFocusedElement() {
-        val clickScript = """
-            (function() {
-                if (document.activeElement) {
-                    document.activeElement.click();
-                }
-            })();
-        """.trimIndent()
-        webView.evaluateJavascript(clickScript, null)
+    // ---------------------------------------------------------------- Ereignisse des Browsers
+
+    override fun onProgress(percent: Int) {
+        ui.progress.progress = percent
+        ui.progress.isVisible = percent < 100 && !onHome
+    }
+
+    override fun onPopupBlocked() = toast(getString(R.string.msg_popup))
+
+    override fun onEnterFullscreen(view: View) {
+        fullscreenView = view
+        ui.fullscreenContainer.addView(view, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        ui.fullscreenContainer.isVisible = true
+        ui.touchMenu.isVisible = false
+        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+    }
+
+    override fun onExitFullscreen() {
+        fullscreenView = null
+        ui.fullscreenContainer.removeAllViews()
+        ui.fullscreenContainer.isVisible = false
+        ui.touchMenu.isVisible = !onHome && needsTouchMenu
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        if (!onHome && !barOpen) focusPage()
+    }
+
+    override fun onCrashed() {
+        if (fullscreenView != null) onExitFullscreen()
+        ui.pageContainer.removeAllViews()
+        browser.view.destroy()
+        createBrowser()
+        showHome()
+        toast(getString(R.string.msg_crashed))
+    }
+
+    private companion object {
+        const val LONG_PRESS_MS = 500L
+        val SPEEDS = floatArrayOf(0.6f, 1f, 1.6f)
     }
 }

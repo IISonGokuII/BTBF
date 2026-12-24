@@ -1,265 +1,130 @@
 <?xml version="1.0" encoding="utf-8"?>
-<androidx.constraintlayout.widget.ConstraintLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
     xmlns:tools="http://schemas.android.com/tools"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@android:color/black"
-    tools:context=".MainActivity">
+    android:background="@color/background">
 
-    <!-- WebView Container -->
+    <!-- Reihenfolge = Ebenen: Seite, Vollbildvideo, Startbildschirm, Zeiger, Leiste -->
     <FrameLayout
-        android:id="@+id/webViewContainer"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        android:id="@+id/pageContainer"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
-        <WebView
-            android:id="@+id/webView"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent" />
-
-        <!-- Nativer Maus-Cursor Overlay -->
-        <View
-            android:id="@+id/cursorView"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:visibility="gone"
-            android:elevation="100dp" />
-
-    </FrameLayout>
-
-    <!-- Fullscreen Container für Video -->
     <FrameLayout
         android:id="@+id/fullscreenContainer"
-        android:layout_width="0dp"
-        android:layout_height="0dp"
-        android:background="@android:color/black"
-        android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="#000000"
+        android:visibility="gone" />
 
-    <!-- Progress Bar -->
-    <ProgressBar
-        android:id="@+id/progressBar"
-        style="?android:attr/progressBarStyleHorizontal"
-        android:layout_width="0dp"
-        android:layout_height="3dp"
-        android:background="@android:color/transparent"
-        android:max="100"
-        android:progress="0"
-        android:progressTint="@color/colorPrimary"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent" />
+    <LinearLayout
+        android:id="@+id/home"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:background="@color/background"
+        android:clickable="true"
+        android:orientation="vertical"
+        android:paddingHorizontal="48dp"
+        android:paddingVertical="28dp">
 
-    <!-- Quick Access Kategorien Overlay (oben) -->
-    <HorizontalScrollView
-        android:id="@+id/categoryScroll"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:background="@android:color/black"
-        android:fillViewport="true"
-        android:scrollbars="none"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent"
-        app:layout_constraintTop_toTopOf="parent">
+        <TextView
+            android:id="@+id/homeAddress"
+            android:layout_width="match_parent"
+            android:layout_height="56dp"
+            android:background="@drawable/focusable_bg"
+            android:clickable="true"
+            android:drawablePadding="14dp"
+            android:focusable="true"
+            android:gravity="center_vertical"
+            android:paddingHorizontal="18dp"
+            android:text="@string/home_address"
+            android:textColor="@color/text"
+            android:textSize="18sp"
+            app:drawableStartCompat="@drawable/ic_search" />
 
-        <LinearLayout
-            android:id="@+id/categoryContainer"
+        <TextView
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:padding="8dp">
+            android:layout_marginTop="22dp"
+            android:layout_marginBottom="8dp"
+            android:text="@string/home_favorites"
+            android:textColor="@color/text"
+            android:textSize="20sp"
+            android:textStyle="bold" />
 
-            <!-- Kategorie Buttons -->
-            <Button
-                android:id="@+id/btnCatHome"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginEnd="4dp"
-                android:text="Home"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnCatNew"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginEnd="4dp"
-                android:text="Neu"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnCatTop"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginEnd="4dp"
-                android:text="Top"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnCatRandom"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginEnd="4dp"
-                android:text="Zufall"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/btnCatSearch"
-                style="@style/Widget.MaterialComponents.Button.OutlinedButton"
-                android:layout_width="wrap_content"
-                android:layout_height="36dp"
-                android:layout_marginEnd="4dp"
-                android:text="Suche"
-                android:textColor="@android:color/white"
-                android:textSize="12sp" />
-
-        </LinearLayout>
-    </HorizontalScrollView>
-
-    <!-- Button Container für Navigation (scrollbar) - initial versteckt -->
-    <HorizontalScrollView
-        android:id="@+id/buttonContainer"
-        android:layout_width="0dp"
-        android:layout_height="wrap_content"
-        android:background="#CC000000"
-        android:fillViewport="true"
-        android:scrollbars="none"
-        android:visibility="gone"
-        app:layout_constraintBottom_toBottomOf="parent"
-        app:layout_constraintEnd_toEndOf="parent"
-        app:layout_constraintStart_toStartOf="parent">
-
-        <LinearLayout
-            android:id="@+id/buttonInnerContainer"
-            android:layout_width="wrap_content"
+        <TextView
+            android:id="@+id/homeEmpty"
+            android:layout_width="match_parent"
             android:layout_height="wrap_content"
+            android:text="@string/home_empty"
+            android:textColor="@color/text_dim"
+            android:textSize="16sp" />
+
+        <androidx.recyclerview.widget.RecyclerView
+            android:id="@+id/homeFavorites"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            tools:listitem="@layout/item_favorite" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
             android:gravity="center"
-            android:orientation="horizontal"
-            android:paddingStart="4dp"
-            android:paddingEnd="4dp"
-            android:paddingTop="4dp"
-            android:paddingBottom="4dp">
+            android:text="@string/home_help"
+            android:textColor="@color/text_dim"
+            android:textSize="13sp" />
+    </LinearLayout>
 
-            <!-- Home Button -->
-            <ImageButton
-                android:id="@+id/btnHome"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Home"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/ic_menu_compass"
-                app:tint="@android:color/white" />
+    <ProgressBar
+        android:id="@+id/progress"
+        style="?android:attr/progressBarStyleHorizontal"
+        android:layout_width="match_parent"
+        android:layout_height="4dp"
+        android:max="100"
+        android:visibility="gone" />
 
-            <!-- Back Button -->
-            <ImageButton
-                android:id="@+id/btnBack"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Zurück"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/ic_menu_revert"
-                app:tint="@android:color/white" />
+    <com.btbf.app.CursorView
+        android:id="@+id/cursor"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:visibility="invisible" />
 
-            <!-- Refresh Button -->
-            <ImageButton
-                android:id="@+id/btnRefresh"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Aktualisieren"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/ic_menu_rotate"
-                app:tint="@android:color/white" />
+    <ImageButton
+        android:id="@+id/touchMenu"
+        android:layout_width="48dp"
+        android:layout_height="48dp"
+        android:layout_gravity="bottom|end"
+        android:layout_margin="16dp"
+        android:background="@drawable/focusable_bg"
+        android:contentDescription="@string/menu_button"
+        android:focusable="false"
+        android:src="@drawable/ic_menu"
+        android:visibility="gone" />
 
-            <!-- Search Button -->
-            <ImageButton
-                android:id="@+id/btnSearch"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Suche"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/ic_menu_search"
-                app:tint="@android:color/white" />
+    <LinearLayout
+        android:id="@+id/bar"
+        android:layout_width="match_parent"
+        android:layout_height="76dp"
+        android:layout_gravity="bottom"
+        android:background="@color/bar"
+        android:clickable="true"
+        android:orientation="horizontal"
+        android:padding="5dp"
+        android:visibility="gone">
 
-            <!-- Download Button -->
-            <ImageButton
-                android:id="@+id/btnDownload"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Download"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/stat_sys_download"
-                app:tint="@android:color/white" />
-
-            <!-- Fullscreen Button -->
-            <ImageButton
-                android:id="@+id/btnFullscreen"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Vollbild"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/ic_menu_view"
-                app:tint="@android:color/white" />
-
-            <!-- Favorites Button -->
-            <ImageButton
-                android:id="@+id/btnFavorites"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Favoriten"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/btn_star_big_on"
-                app:tint="@android:color/white" />
-
-            <!-- Settings/Einstellungen Button -->
-            <ImageButton
-                android:id="@+id/btnSettings"
-                android:layout_width="44dp"
-                android:layout_height="44dp"
-                android:layout_margin="2dp"
-                android:background="?attr/selectableItemBackgroundBorderless"
-                android:contentDescription="Einstellungen"
-                android:focusable="true"
-                android:focusableInTouchMode="true"
-                android:src="@android:drawable/ic_menu_preferences"
-                app:tint="@android:color/white" />
-
-        </LinearLayout>
-    </HorizontalScrollView>
-
-</androidx.constraintlayout.widget.ConstraintLayout>
+        <TextView android:id="@+id/barHome" style="@style/BarButton" android:drawableTop="@drawable/ic_home" android:text="@string/bar_home" />
+        <TextView android:id="@+id/barBack" style="@style/BarButton" android:drawableTop="@drawable/ic_back" android:text="@string/bar_back" />
+        <TextView android:id="@+id/barForward" style="@style/BarButton" android:drawableTop="@drawable/ic_forward" android:text="@string/bar_forward" />
+        <TextView android:id="@+id/barReload" style="@style/BarButton" android:drawableTop="@drawable/ic_reload" android:text="@string/bar_reload" />
+        <TextView android:id="@+id/barAddress" style="@style/BarButton" android:drawableTop="@drawable/ic_search" android:text="@string/bar_address" />
+        <TextView android:id="@+id/barFavorite" style="@style/BarButton" android:drawableTop="@drawable/ic_star" android:text="@string/bar_favorite" />
+        <TextView android:id="@+id/barSmaller" style="@style/BarButton" android:drawableTop="@drawable/ic_minus" android:text="@string/bar_smaller" />
+        <TextView android:id="@+id/barLarger" style="@style/BarButton" android:drawableTop="@drawable/ic_plus" android:text="@string/bar_larger" />
+        <TextView android:id="@+id/barSettings" style="@style/BarButton" android:drawableTop="@drawable/ic_menu" android:text="@string/bar_settings" />
+    </LinearLayout>
+</FrameLayout>

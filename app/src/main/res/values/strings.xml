@@ -2,73 +2,57 @@
 <resources>
     <string name="app_name">BTBF</string>
 
-    <!-- Navigation -->
-    <string name="home">Home</string>
-    <string name="back">Zurueck</string>
-    <string name="refresh">Aktualisieren</string>
-    <string name="search">Suche</string>
-    <string name="download">Download</string>
-    <string name="fullscreen">Vollbild</string>
-    <string name="favorites">Favoriten</string>
-    <string name="settings">Einstellungen</string>
+    <string name="bar_home">Start</string>
+    <string name="bar_back">Zurück</string>
+    <string name="bar_forward">Vor</string>
+    <string name="bar_reload">Neu laden</string>
+    <string name="bar_address">Adresse</string>
+    <string name="bar_favorite">Merken</string>
+    <string name="bar_smaller">Kleiner</string>
+    <string name="bar_larger">Größer</string>
+    <string name="bar_settings">Optionen</string>
 
-    <!-- Kategorien -->
-    <string name="cat_new">Neu</string>
-    <string name="cat_top">Top</string>
-    <string name="cat_random">Zufall</string>
+    <string name="home_address">Adresse eingeben oder suchen</string>
+    <string name="home_favorites">Favoriten</string>
+    <string name="home_empty">Noch keine Favoriten. Öffne eine Seite, halte OK gedrückt und wähle „Seite merken“.</string>
+    <string name="home_help">☰ oder INFO: Menüleiste   •   Pfeile: Mauszeiger   •   OK: Klick   •   OK halten: Kontextmenü</string>
 
-    <!-- Einstellungen -->
-    <string name="mouse_mode_on">Maus-Modus AN</string>
-    <string name="mouse_mode_off">Maus-Modus AUS</string>
-    <string name="mouse_mode_hint">Maus-Modus AN - D-Pad bewegt Cursor</string>
-    <string name="tile_size">Kachelgroesse</string>
-    <string name="clear_history">Verlauf loeschen</string>
-    <string name="go_home">Zur Startseite</string>
-    <string name="reload">Seite neu laden</string>
-
-    <!-- Favoriten -->
-    <string name="my_favorites">Meine Favoriten</string>
-    <string name="videos">Videos</string>
-    <string name="actors">Darsteller</string>
-    <string name="no_video_favorites">Keine Video-Favoriten</string>
-    <string name="no_actor_favorites">Keine Darsteller-Favoriten</string>
-    <string name="added_to_favorites">Zu Favoriten hinzugefuegt</string>
-    <string name="removed_from_favorites">Aus Favoriten entfernt</string>
-    <string name="removed">Entfernt</string>
-    <string name="export">Export</string>
-    <string name="delete_all">Alle loeschen</string>
-    <string name="delete_all_confirm">Alle Favoriten loeschen?</string>
-    <string name="delete_all_message">Moechtest du wirklich alle Favoriten loeschen?</string>
-    <string name="delete">Loeschen</string>
+    <string name="address_title">Adresse oder Suchbegriff</string>
+    <string name="open">Öffnen</string>
     <string name="cancel">Abbrechen</string>
-    <string name="close">Schliessen</string>
-    <string name="exported">Favoriten exportiert</string>
-    <string name="all_deleted">Alle Favoriten geloescht</string>
+    <string name="close">Schließen</string>
+    <string name="remove">Entfernen</string>
 
-    <!-- Kontextmenue -->
-    <string name="play">Abspielen</string>
-    <string name="open_link">Link oeffnen</string>
-    <string name="add_to_favorites">Zu Favoriten hinzufuegen</string>
-    <string name="download_video">Video herunterladen</string>
-    <string name="video">Video</string>
+    <string name="ctx_open_link">Link öffnen</string>
+    <string name="ctx_save_link">Link merken</string>
+    <string name="ctx_save_page">Seite merken</string>
+    <string name="ctx_unsave_page">Seite aus Favoriten entfernen</string>
+    <string name="ctx_bar">Menüleiste anzeigen</string>
+    <string name="ctx_title">Kontextmenü</string>
 
-    <!-- Download -->
-    <string name="download_started">Download gestartet</string>
-    <string name="no_video_found">Kein Video gefunden</string>
-    <string name="download_failed">Download fehlgeschlagen</string>
+    <string name="set_popups">Pop-ups blockieren</string>
+    <string name="set_ads">Werbung blockieren</string>
+    <string name="set_speed">Zeigergeschwindigkeit: %1$s</string>
+    <string name="set_startpage">Aktuelle Seite als Startseite</string>
+    <string name="set_startpage_clear">Startseite zurücksetzen</string>
+    <string name="set_clear">Verlauf, Cookies und Cache löschen</string>
+    <string name="set_help">Hilfe zur Fernbedienung</string>
+    <string name="state_on">%1$s: an</string>
+    <string name="state_off">%1$s: aus</string>
+    <string name="speed_slow">langsam</string>
+    <string name="speed_normal">normal</string>
+    <string name="speed_fast">schnell</string>
 
-    <!-- Suche -->
-    <string name="search_hint">Suchbegriff eingeben...</string>
+    <string name="msg_saved">Gemerkt</string>
+    <string name="msg_removed">Aus Favoriten entfernt</string>
+    <string name="msg_zoom">Größe: %1$d %%</string>
+    <string name="msg_popup">Pop-up blockiert</string>
+    <string name="msg_cleared">Gelöscht</string>
+    <string name="msg_startpage">Startseite geändert</string>
+    <string name="msg_crashed">Die Seite ist abgestürzt und wurde geschlossen</string>
+    <string name="clear_question">Verlauf, Cookies und Cache wirklich löschen? Favoriten bleiben erhalten.</string>
+    <string name="delete">Löschen</string>
+    <string name="menu_button">Menüleiste</string>
 
-    <!-- Kachelgroesse -->
-    <string name="size_small">Klein (5 pro Reihe)</string>
-    <string name="size_medium_small">Mittel-Klein (4 pro Reihe)</string>
-    <string name="size_medium">Mittel (3 pro Reihe)</string>
-    <string name="size_large">Gross (2 pro Reihe)</string>
-    <string name="size_very_large">Sehr gross (1 pro Reihe)</string>
-    <string name="size_default">Standard (Website-Layout)</string>
-
-    <!-- Verlauf -->
-    <string name="clear_history_confirm">WebView-Verlauf und gespeicherte Daten loeschen?</string>
-    <string name="history_cleared">Verlauf geloescht</string>
+    <string name="help_text">Pfeiltasten: Mauszeiger bewegen (halten = schneller)\nAm Bildrand: Seite scrollen\nOK: Klicken\nOK halten: Kontextmenü\n☰ (Fire TV) oder INFO: Menüleiste\nZurück: Leiste zu → Vollbild aus → vorige Seite → Startseite → Beenden\nPlay/Pause: Video anhalten oder fortsetzen</string>
 </resources>
